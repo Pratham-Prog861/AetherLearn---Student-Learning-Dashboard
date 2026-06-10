@@ -60,10 +60,25 @@ export function CourseDetailClient({ course }: CourseDetailClientProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showControls, setShowControls] = useState(true);
   const [feedback, setFeedback] = useState<{
     type: 'play' | 'pause' | 'forward5' | 'forward10' | 'backward5' | 'backward10' | null;
     id: number;
   }>({ type: null, id: 0 });
+
+  const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const resetControlsTimer = () => {
+    if (controlsTimeoutRef.current) {
+      clearTimeout(controlsTimeoutRef.current);
+    }
+    // Only auto-hide if video is playing
+    if (videoRef.current && !videoRef.current.paused) {
+      controlsTimeoutRef.current = setTimeout(() => {
+        setShowControls(false);
+      }, 3000);
+    }
+  };
 
   const showFeedback = (type: 'play' | 'pause' | 'forward5' | 'forward10' | 'backward5' | 'backward10' | null) => {
     setFeedback({ type, id: Date.now() });
@@ -179,11 +194,27 @@ export function CourseDetailClient({ course }: CourseDetailClientProps) {
 
   // Handle transparent left/right double click and single click
   const handleZoneClick = (zone: 'left' | 'right', e: React.MouseEvent) => {
-    if (clickTimeoutRef.current) {
-      // It's a double click!
-      clearTimeout(clickTimeoutRef.current);
-      clickTimeoutRef.current = null;
+    resetControlsTimer();
+    
+    // If controls are hidden, show them first
+    if (!showControls) {
+      setShowControls(true);
       
+      // Still allow double tap to skip when controls are hidden
+      if (e.detail === 2) {
+        if (zone === 'right') {
+          skipSeconds(10);
+          showFeedback('forward10');
+        } else {
+          skipSeconds(-10);
+          showFeedback('backward10');
+        }
+      }
+      return;
+    }
+
+    // If controls are shown, check for double click to skip
+    if (e.detail === 2) {
       if (zone === 'right') {
         skipSeconds(10);
         showFeedback('forward10');
@@ -192,13 +223,20 @@ export function CourseDetailClient({ course }: CourseDetailClientProps) {
         showFeedback('backward10');
       }
     } else {
-      // Start timeout for single click
-      clickTimeoutRef.current = setTimeout(() => {
-        togglePlay();
-        clickTimeoutRef.current = null;
-      }, 220);
+      // Single click on background zone hides controls
+      setShowControls(false);
     }
   };
+
+  // Synchronize controls timer on play/pause
+  useEffect(() => {
+    resetControlsTimer();
+    return () => {
+      if (controlsTimeoutRef.current) {
+        clearTimeout(controlsTimeoutRef.current);
+      }
+    };
+  }, [isPlaying]);
 
   // Keyboard shortcut listeners
   useEffect(() => {
@@ -241,6 +279,17 @@ export function CourseDetailClient({ course }: CourseDetailClientProps) {
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
+
+  const handleMouseMove = () => {
+    setShowControls(true);
+    resetControlsTimer();
+  };
+
+  const handleMouseLeave = () => {
+    if (videoRef.current && !videoRef.current.paused) {
+      setShowControls(false);
+    }
+  };
 
   // Change speed
   const handleSpeedChange = (speed: number) => {
@@ -293,6 +342,8 @@ export function CourseDetailClient({ course }: CourseDetailClientProps) {
           {/* Custom Video Wrapper */}
           <div 
             ref={containerRef}
+            onMouseMove={handleMouseMove}
+            onMouseLeave={handleMouseLeave}
             className={cn(
               "relative overflow-hidden group shadow-[0_10px_40px_rgba(0,0,0,0.5)] transition-all duration-300 bg-[#020202]",
               isFullscreen 
@@ -333,18 +384,26 @@ export function CourseDetailClient({ course }: CourseDetailClientProps) {
               />
             </div>
 
-            {/* Play/Pause Overlay indicator when paused */}
-            {!isPlaying && (
+            {/* Center Play/Pause Overlay - visible when controls are shown */}
+            {showControls && (
               <div 
-                onClick={togglePlay}
-                className="absolute inset-0 bg-black/45 flex items-center justify-center cursor-pointer z-20"
+                className="absolute inset-0 bg-black/30 flex items-center justify-center z-20 cursor-pointer pointer-events-auto"
+                onClick={() => setShowControls(false)}
               >
                 <motion.button
                   whileHover={{ scale: 1.1 }}
                   whileTap={{ scale: 0.95 }}
+                  onClick={(e) => {
+                    e.stopPropagation(); // Avoid hiding controls
+                    togglePlay();
+                  }}
                   className="size-16 rounded-full bg-white text-black flex items-center justify-center shadow-2xl relative border-4 border-white/20"
                 >
-                  <Play className="size-6 fill-black ml-1" />
+                  {isPlaying ? (
+                    <Pause className="size-6 fill-black" />
+                  ) : (
+                    <Play className="size-6 fill-black ml-1" />
+                  )}
                 </motion.button>
               </div>
             )}
@@ -417,8 +476,11 @@ export function CourseDetailClient({ course }: CourseDetailClientProps) {
               )}
             </AnimatePresence>
 
-            {/* Control Bar Overlay on Hover */}
-            <div className="absolute bottom-4 left-4 right-4 bg-zinc-950/80 backdrop-blur-md border border-zinc-850 p-3.5 rounded-2xl flex flex-col gap-3 opacity-0 group-hover:opacity-100 transition-opacity duration-300 z-30">
+            {/* Control Bar Overlay */}
+            <div className={cn(
+              "absolute bottom-4 left-4 right-4 bg-zinc-950/80 backdrop-blur-md border border-zinc-850 p-3.5 rounded-2xl flex flex-col gap-3 transition-all duration-300 z-30",
+              showControls ? "opacity-100 pointer-events-auto translate-y-0" : "opacity-0 pointer-events-none translate-y-2"
+            )}>
               
               {/* Timeline Seekbar */}
               <div 
